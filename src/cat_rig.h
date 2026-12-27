@@ -14,7 +14,8 @@ enum class CatCoat {
     Black = 0,
     Orange = 1,
     Calico = 2,
-    Jianzhou = 3
+    Jianzhou = 3,
+    Gemini = 4
 };
 
 // Exact port of CatRig from Resources/cat.js (3D IK + metaball SDF + marching squares
@@ -110,6 +111,36 @@ public:
             drawFx(ctx, Q, rig, +1, opts.hasView, opts.hasView ? localView : nullptr);
         }
 
+        ctx.restore();
+    }
+
+    // Draws only the ground shadow and back/front FX layers so external sprite skins
+    // reuse CatRig's exact shadow, Zzz, hearts, and dizzy stars effects.
+    void drawShadowAndFxPass(Canvas2D& ctx, const CatPose& Q, const DrawOpts& opts, int pass) {
+        double J = opts.scale;
+        double G = J * std::max(1.0, ctx.getTransformScale());
+        bool hi = (G > 3.0);
+        SolvedRig rig = solvePose(Q, CatCoat::Calico);
+        if (pass < 0 && opts.shadow) {
+            buildEllipsoids(rig, Q, false);
+        }
+
+        ctx.save();
+        ctx.translate(opts.x, opts.y);
+        ctx.scale(J, J);
+        if (pass < 0) {
+            if (opts.shadow) drawShadow(ctx, Q, hi);
+            if (opts.fx) drawFx(ctx, Q, rig, -1, false, nullptr);
+        } else if (opts.fx) {
+            double localView[4];
+            if (opts.hasView) {
+                localView[0] = (opts.view[0] - opts.x) / J;
+                localView[1] = (opts.view[1] - opts.y) / J;
+                localView[2] = (opts.view[2] - opts.x) / J;
+                localView[3] = (opts.view[3] - opts.y) / J;
+            }
+            drawFx(ctx, Q, rig, +1, opts.hasView, opts.hasView ? localView : nullptr);
+        }
         ctx.restore();
     }
 

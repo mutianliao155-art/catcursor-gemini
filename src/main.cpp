@@ -22,6 +22,7 @@
 #include "cat_controller.h"
 #include "yarn.h"
 #include "laser.h"
+#include "sprite_skin.h"
 
 #include <algorithm>
 #include <atomic>
@@ -39,6 +40,8 @@
 #pragma comment(lib, "shell32.lib")
 #pragma comment(lib, "psapi.lib")
 #pragma comment(lib, "advapi32.lib")
+#pragma comment(lib, "ole32.lib")
+#pragma comment(lib, "windowscodecs.lib")
 
 namespace {
 
@@ -52,6 +55,7 @@ constexpr UINT IDM_COAT_BLACK  = 1001;
 constexpr UINT IDM_COAT_ORANGE = 1002;
 constexpr UINT IDM_COAT_CALICO = 1003;
 constexpr UINT IDM_COAT_JIANZHOU = 1004;
+constexpr UINT IDM_COAT_GEMINI = 1005;
 constexpr UINT IDM_SIZE_SMALL  = 1010;
 constexpr UINT IDM_SIZE_MEDIUM = 1011;
 constexpr UINT IDM_SIZE_LARGE  = 1012;
@@ -613,13 +617,14 @@ struct App {
     LayeredSprite catWin;
     LayeredSprite yarnWin;
     cat::CatRig rig;
+    cat::SpriteSkin spriteSkin;
     std::unique_ptr<cat::CatController> ctrl;
     cat::YarnBall yarn;
 
     MouseRing mouseRing;
 
     // Settings
-    cat::CatCoat coat = cat::CatCoat::Calico;
+    cat::CatCoat coat = cat::CatCoat::Gemini;
     int sizeVal = 78; // 55, 78, 116
     int fpsCap = 0;   // 0 = auto (up to monitor Hz, adaptive 30Hz calm), 60, 30
     cat::CursorStyle cursorStyle = cat::CursorStyle::CatnipWand;
@@ -695,6 +700,7 @@ struct App {
         }
         while (!c.empty() && (c.back() == '\r' || c.back() == ' ' || c.back() == '\t')) c.pop_back();
         while (!c.empty() && (c.front() == ' ' || c.front() == '\t')) c.erase(c.begin());
+        if (c == "gemini")   return cat::CatCoat::Gemini;
         if (c == "orange")   return cat::CatCoat::Orange;
         if (c == "black")    return cat::CatCoat::Black;
         if (c == "jianzhou") return cat::CatCoat::Jianzhou;
@@ -702,7 +708,8 @@ struct App {
     }
 
     const char* coatNameStr() const {
-        return (coat == cat::CatCoat::Orange)   ? "orange"
+        return (coat == cat::CatCoat::Gemini)   ? "gemini"
+             : (coat == cat::CatCoat::Orange)   ? "orange"
              : (coat == cat::CatCoat::Black)    ? "black"
              : (coat == cat::CatCoat::Jianzhou) ? "jianzhou"
                                                 : "calico";
@@ -791,7 +798,8 @@ struct App {
         if (RegCreateKeyExW(root, regKey, 0, nullptr, 0, KEY_SET_VALUE, nullptr, &key, nullptr) != ERROR_SUCCESS) {
             return false;
         }
-        const wchar_t* wCoat = (coat == cat::CatCoat::Orange)   ? L"orange"
+        const wchar_t* wCoat = (coat == cat::CatCoat::Gemini)   ? L"gemini"
+                             : (coat == cat::CatCoat::Orange)   ? L"orange"
                              : (coat == cat::CatCoat::Black)    ? L"black"
                              : (coat == cat::CatCoat::Jianzhou) ? L"jianzhou"
                                                                 : L"calico";
@@ -808,6 +816,7 @@ struct App {
         writeDword(L"AutoPauseFullscreen", autoPauseFullscreen ? 1u : 0u);
         writeDword(L"YarnMode", static_cast<DWORD>(yarnMode));
         writeDword(L"HideFromCapture", hideFromCapture ? 1u : 0u);
+        writeDword(L"SkinVersion", 2u);
         RegCloseKey(key);
         return ok;
     }
@@ -816,7 +825,24 @@ struct App {
     // backup so read-only folders, Defender Controlled Folder Access, or running from a zip never loses settings.
     void loadPrefs() {
         if (!loadPrefsFromFile(prefsPath())) {
-            loadPrefsFromRegistry();
+            bool regLoaded = loadPrefsFromRegistry();
+            if (regLoaded) {
+                // One-time migration: legacy v1 registry had no Gemini skin; switch default once to Gemini.
+                HKEY key = nullptr;
+                DWORD skinVer = 0, sz = sizeof(DWORD), tp = 0;
+                bool hasV2 = false;
+                if (RegOpenKeyExW(HKEY_CURRENT_USER, kPrefsRegKey, 0, KEY_QUERY_VALUE, &key) == ERROR_SUCCESS) {
+                    if (RegQueryValueExW(key, L"SkinVersion", nullptr, &tp, reinterpret_cast<BYTE*>(&skinVer), &sz) == ERROR_SUCCESS &&
+                        tp == REG_DWORD && skinVer >= 2) {
+                        hasV2 = true;
+                    }
+                    RegCloseKey(key);
+                }
+                if (!hasV2 && spriteSkin.ready()) {
+                    coat = cat::CatCoat::Gemini;
+                    savePrefsToRegistry();
+                }
+            }
         }
     }
 
@@ -973,6 +999,7 @@ struct App {
         auto addChoice = [&](UINT id, const wchar_t* label, bool checked) {
             AppendMenuW(menu, MF_STRING | (checked ? MF_CHECKED : MF_UNCHECKED), id, label);
         };
+        addChoice(IDM_COAT_GEMINI, L"Gemini 猫猫娘", coat == cat::CatCoat::Gemini);
         addChoice(IDM_COAT_BLACK,  L"黑猫", coat == cat::CatCoat::Black);
         addChoice(IDM_COAT_ORANGE, L"橘猫", coat == cat::CatCoat::Orange);
         addChoice(IDM_COAT_CALICO, L"三花猫", coat == cat::CatCoat::Calico);
@@ -1369,8 +1396,20 @@ struct App {
         opts.coat = coat;
         opts.hasView = true;
         opts.view[0] = 0.0; opts.view[1] = 0.0; opts.view[2] = viewW; opts.view[3] = viewH;
-        rig.draw(ctx, p.pose, opts);
-        ctx.restore();
+        if (coat == cat::CatCoat::Gemini && spriteSkin.ready()) {
+            rig.drawShadowAndFxPass(ctx, p.pose, opts, -1);
+            ctx.restore();
+            spriteSkin.draw(ctx, p.x - winDipX, p.y - winDipY, p.scale, dpiScale,
+                            p.state, p.pose, p.grip.valid && p.grip.on, now, p.x, p.y, true);
+            ctx.save();
+            ctx.scale(dpiScale, dpiScale);
+            ctx.translate(-winDipX, -winDipY);
+            rig.drawShadowAndFxPass(ctx, p.pose, opts, +1);
+            ctx.restore();
+        } else {
+            rig.draw(ctx, p.pose, opts);
+            ctx.restore();
+        }
 
         // Keep self-test/bench sprite windows fully transparent so automated verification never flashes on screen.
         catWin.present(physX, physY, selfTest ? 0 : 255);
@@ -1692,6 +1731,7 @@ LRESULT CALLBACK msgWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             if (g_app) {
                 bool redrawNow = false;
                 switch (LOWORD(wp)) {
+                    case IDM_COAT_GEMINI: g_app->coat = cat::CatCoat::Gemini; g_app->savePrefs(); redrawNow = true; break;
                     case IDM_COAT_BLACK:  g_app->coat = cat::CatCoat::Black;  g_app->savePrefs(); redrawNow = true; break;
                     case IDM_COAT_ORANGE: g_app->coat = cat::CatCoat::Orange; g_app->savePrefs(); redrawNow = true; break;
                     case IDM_COAT_CALICO: g_app->coat = cat::CatCoat::Calico; g_app->savePrefs(); redrawNow = true; break;
@@ -1872,6 +1912,32 @@ int runRenderSamples(const std::wstring& outDir) {
         }
         canvas.restore();
         savePremulBgraAsPng(outDir + L"\\" + s.filename, canvas.pixels(), W, H, true);
+    }
+
+    // Also render Gemini sprite skin visual samples if assets\sprites is available.
+    cat::SpriteSkin gSkin;
+    if (gSkin.loadFromExeDir(getExeDir())) {
+        auto renderGeminiSample = [&](const wchar_t* fname, const char* st, cat::ClipId cid, double t, double yaw) {
+            cat::CatPose pose = clips.eval(cid, t, yaw);
+            pose.root.yaw += yaw;
+            canvas.resetState();
+            canvas.clear();
+            canvas.save();
+            canvas.scale(DPI, DPI);
+            cat::CatRig::DrawOpts opts;
+            opts.x = 150.0; opts.y = 190.0; opts.scale = 1.0; opts.coat = cat::CatCoat::Gemini;
+            opts.hasView = true; opts.view[0] = 0; opts.view[1] = 0; opts.view[2] = 300; opts.view[3] = 300;
+            rig.drawShadowAndFxPass(canvas, pose, opts, -1);
+            canvas.restore();
+            gSkin.draw(canvas, 150.0, 190.0, 1.0, DPI, st, pose, false, 100.0);
+            canvas.save();
+            canvas.scale(DPI, DPI);
+            rig.drawShadowAndFxPass(canvas, pose, opts, +1);
+            canvas.restore();
+            savePremulBgraAsPng(outDir + L"\\" + fname, canvas.pixels(), W, H, true);
+        };
+        renderGeminiSample(L"00_gemini_idle.png", "idle", cat::ClipId::Idle, 0.0, 45 * cat::DEG);
+        renderGeminiSample(L"00_gemini_run_left.png", "run", cat::ClipId::Run, 0.25, -45 * cat::DEG);
     }
     return 0;
 }
@@ -2462,6 +2528,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, LPWSTR, int) {
     App app;
     g_app = &app;
     app.hInst = hInst;
+    app.spriteSkin.loadFromExeDir(getExeDir());
     app.loadPrefs();
     app.taskbarCreatedMsg = RegisterWindowMessageW(L"TaskbarCreated");
 

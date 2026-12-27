@@ -136,6 +136,12 @@ public:
     int height() const { return height_; }
     uint32_t* pixels() const { return pixels_; }
 
+    void markDirtyRows(int y0, int y1) {
+        if (y0 > y1) return;
+        if (y0 < dirtyMinY_) dirtyMinY_ = y0;
+        if (y1 > dirtyMaxY_) dirtyMaxY_ = y1;
+    }
+
     void resetState() {
         state_ = State{};
         stack_.clear();

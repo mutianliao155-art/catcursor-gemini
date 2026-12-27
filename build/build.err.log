@@ -1,1 +1,0 @@
-zig: warning: argument unused during compilation: '-mwindows' [-Wunused-command-line-argument]

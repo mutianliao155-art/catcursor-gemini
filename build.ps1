@@ -14,16 +14,12 @@ Set-Location -LiteralPath $root
 $candidates = @()
 if ($Zig) { $candidates += $Zig }
 if ($env:ZIG_EXE) { $candidates += $env:ZIG_EXE }
-$zigCmd = Get-Command zig -ErrorAction SilentlyContinue
+$zigCmd = Get-Command zig -CommandType Application -ErrorAction SilentlyContinue
 if ($zigCmd) { $candidates += $zigCmd.Source }
-$candidates += @(
-    (Get-ChildItem -Path 'D:\AI\10-*\race-9a3f872e\ziglang\zig.exe' -ErrorAction SilentlyContinue |
-        Select-Object -ExpandProperty FullName)
-)
 
-$zigPath = $candidates | Where-Object { $_ -and (Test-Path -LiteralPath $_) } | Select-Object -First 1
+$zigPath = $candidates | Where-Object { $_ -and (Test-Path -LiteralPath $_ -PathType Leaf) } | Select-Object -First 1
 if (-not $zigPath) {
-    Write-Error 'Zig executable not found. Pass -Zig <path> or set ZIG_EXE.'
+    Write-Error 'Zig executable not found. Pass -Zig <path>, set ZIG_EXE, or add Zig to PATH.' -ErrorAction Continue
     exit 2
 }
 
@@ -36,10 +32,10 @@ $logPath = Join-Path $buildDir 'build.log'
 $errPath = Join-Path $buildDir 'build.err.log'
 
 $zigArgs = @(
-    'c++', '-O2', '-g', '-std=c++17', '-mwindows', '-municode',
+    'c++', '-O2', '-g', '-std=c++17', '-Wl,--subsystem,windows', '-municode',
     '-DUNICODE', '-D_UNICODE',
     'src\main.cpp',
-    '-luser32', '-lgdi32', '-lshell32', '-lpsapi', '-ladvapi32',
+    '-luser32', '-lgdi32', '-lshell32', '-lpsapi', '-ladvapi32', '-lole32', '-lwindowscodecs',
     '-o', 'build\catcursor.exe'
 )
 $sw = [System.Diagnostics.Stopwatch]::StartNew()
@@ -61,8 +57,52 @@ if (Test-Path -LiteralPath $errPath) {
 Write-Output ("build_exit={0} seconds={1:N1} zig={2}" -f $code, $sw.Elapsed.TotalSeconds, $zigPath)
 if ($code -ne 0) { exit $code }
 $exe = Join-Path $buildDir 'catcursor.exe'
-if (-not (Test-Path -LiteralPath $exe)) {
-    Write-Error 'Build succeeded but build\catcursor.exe was not produced.'
+if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) {
+    Write-Error 'Build succeeded but build\catcursor.exe was not produced.' -ErrorAction Continue
     exit 3
+}
+
+# Verify IMAGE_SUBSYSTEM_WINDOWS_GUI in the PE32 or PE32+ optional header.
+try {
+    $reader = [System.IO.BinaryReader]::new([System.IO.File]::OpenRead($exe))
+    try {
+        $stream = $reader.BaseStream
+        if ($stream.Length -lt 64 -or $reader.ReadUInt16() -ne 0x5A4D) {
+            throw 'Invalid DOS header.'
+        }
+        $stream.Position = 0x3C
+        $peOffset = [long]$reader.ReadUInt32()
+        if ($peOffset -lt 64 -or $peOffset + 24 -gt $stream.Length) {
+            throw 'Invalid PE header offset.'
+        }
+        $stream.Position = $peOffset
+        if ($reader.ReadUInt32() -ne 0x00004550) {
+            throw 'Invalid PE signature.'
+        }
+        $stream.Position = $peOffset + 20
+        $optionalSize = $reader.ReadUInt16()
+        $optionalOffset = $peOffset + 24
+        if ($optionalSize -lt 70 -or $optionalOffset + $optionalSize -gt $stream.Length) {
+            throw 'Invalid PE optional header size.'
+        }
+        $stream.Position = $optionalOffset
+        $magic = $reader.ReadUInt16()
+        if ($magic -ne 0x10B -and $magic -ne 0x20B) {
+            throw 'Unsupported PE optional header format.'
+        }
+        $stream.Position = $optionalOffset + 68
+        $subsystem = $reader.ReadUInt16()
+        Write-Output ("PE Subsystem={0}" -f $subsystem)
+        if ($subsystem -ne 2) {
+            throw ("Expected PE Subsystem=2 (Windows GUI), got {0}." -f $subsystem)
+        }
+    }
+    finally {
+        $reader.Dispose()
+    }
+}
+catch {
+    Write-Error ("PE verification failed: {0}" -f $_.Exception.Message) -ErrorAction Continue
+    exit 4
 }
 Get-Item -LiteralPath $exe | Select-Object FullName, Length, LastWriteTime | Format-List
