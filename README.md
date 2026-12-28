@@ -4,6 +4,20 @@
 
 > 本项目为社区非官方二创版本，基于 [nemo-tutu/catcursor-native](https://github.com/nemo-tutu/catcursor-native) 整理与二次开发；其架构与交互灵感源自 [SpaceX-Vision/CatCursor](https://github.com/SpaceX-Vision/CatCursor)（MIT License）。
 
+## 效果预览
+
+<div align="center">
+  <img src="docs/promo/01_hero_chase.gif" width="640" alt="追逐逗猫棒与单击轻跳" />
+</div>
+
+| 拖球双腿奔跑 | 丰富情绪反馈 |
+| :---: | :---: |
+| <img src="docs/promo/02_yarn_push.gif" width="380" alt="拖球双腿奔跑" /> | <img src="docs/promo/03_emotions_showcase.gif" width="380" alt="丰富情绪反馈" /> |
+
+<div align="center">
+  <img src="docs/promo/04_gemini_specs.gif" width="640" alt="Gemini 猫猫娘与核心特性" />
+</div>
+
 ## Gemini 主题皮肤的创作过程
 
 紫发猫猫娘是基于 **Gemini 非官方拟人化二创形象** 再创作的桌宠皮肤。项目作者把已有的角色表情包作为参考图发给 Google Gemini，借助 AI 调整姿势和表情，生成适合桌宠交互的动作图。例如，拖拽时双手向前推的动作使用 `assets/sprites/push.png`。项目随后对贴图进行透明通道处理、尺寸优化和骨骼动画适配。
