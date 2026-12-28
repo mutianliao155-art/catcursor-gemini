@@ -555,6 +555,14 @@ bool isActiveFileDrag() {
 }
 
 // Detects whether a drag started inside Desktop / Explorer / file dialog / common file manager list areas
+bool isTextCursorActive() {
+    CURSORINFO ci{};
+    ci.cbSize = sizeof(ci);
+    if (!GetCursorInfo(&ci) || !(ci.flags & CURSOR_SHOWING) || !ci.hCursor) return false;
+    HCURSOR ibeam = LoadCursorW(nullptr, IDC_IBEAM);
+    return ibeam && ci.hCursor == ibeam;
+}
+
 bool isFileDragOrigin(POINT pt) {
     HWND hit = WindowFromPoint(pt);
     if (!hit) return false;
@@ -659,6 +667,9 @@ struct App {
     bool filePushGrabbed = false;
     bool resizeDragging = false;
     bool resizeTugGrabbed = false;
+    bool textSelecting = false;
+    bool dragOriginIsText = false;
+    double catOpacity = 1.0;
     bool yarnActive = false;
     bool yarnHeld = false;
     bool yarnGrabbed = false;
@@ -1169,6 +1180,19 @@ struct App {
         beginResizeTug();
     }
 
+    void switchYarnToTextSelect() {
+        if (dragging) {
+            dragging = false;
+            if (drawn) applyCursor(false, true);
+        }
+        yarnHeld = false;
+        yarnActive = false;
+        yarnGrabbed = false;
+        yarnZState = 0;
+        yarnWin.hide(true);
+        textSelecting = true;
+    }
+
     void cancelYarnImmediately() {
         if (dragging) {
             dragging = false;
@@ -1179,6 +1203,8 @@ struct App {
         filePushGrabbed = false;
         resizeDragging = false;
         resizeTugGrabbed = false;
+        textSelecting = false;
+        dragOriginIsText = false;
         yarnHeld = false;
         yarnActive = false;
         yarnGrabbed = false;
@@ -1190,6 +1216,8 @@ struct App {
         hasOrigin = false;
         dragOriginIsFileArea = false;
         dragOriginIsResizeBorder = false;
+        dragOriginIsText = false;
+        textSelecting = false;
         suppressYarnThisDrag = false;
         if (resizeDragging) {
             resizeDragging = false;
@@ -1229,7 +1257,8 @@ struct App {
                     dragOrigin = ev.pt;
                     dragDownMs = now;
                     dragOriginIsResizeBorder = isWindowResizeBorderOrigin(ev.pt);
-                    dragOriginIsFileArea = (!dragOriginIsResizeBorder && yarnMode == YarnMode::HideOnFileDrag)
+                    dragOriginIsText = !dragOriginIsResizeBorder && isTextCursorActive();
+                    dragOriginIsFileArea = (!dragOriginIsResizeBorder && !dragOriginIsText && yarnMode == YarnMode::HideOnFileDrag)
                                                ? isFileDragOrigin(ev.pt) : false;
                     suppressYarnThisDrag = false;
                     ctrl->press(cat::PawSide::Left, dipX, dipY, now);
@@ -1275,17 +1304,22 @@ struct App {
                     // Window resize/move started: hide yarn, keep directional cursor visible & brace paws onto border!
                     suppressYarnThisDrag = true;
                     switchYarnToResizeTug();
+                } else if (isTextCursorActive()) {
+                    // Text selection detected mid-drag: hide yarn & fade cat semi-transparent so text stays legible.
+                    suppressYarnThisDrag = true;
+                    switchYarnToTextSelect();
                 } else if (yarnMode == YarnMode::HideOnFileDrag && isActiveFileDrag()) {
                     // If an OS file drag starts slightly after yarn appeared, seamlessly switch to cursor-visible file push
                     suppressYarnThisDrag = true;
                     switchYarnToFilePush();
                 }
-            } else if (!fileDragging && !resizeDragging && !suppressYarnThisDrag) {
+            } else if (!fileDragging && !resizeDragging && !textSelecting && !suppressYarnThisDrag) {
                 long long dx = pt.x - dragOrigin.x;
                 long long dy = pt.y - dragOrigin.y;
                 long long distSq = dx * dx + dy * dy;
                 bool activeResize = dragOriginIsResizeBorder || isWindowMoveSizeActive();
-                bool activeDrag = (!activeResize && yarnMode == YarnMode::HideOnFileDrag) ? isActiveFileDrag() : false;
+                bool activeText = !activeResize && (dragOriginIsText || isTextCursorActive());
+                bool activeDrag = (!activeResize && !activeText && yarnMode == YarnMode::HideOnFileDrag) ? isActiveFileDrag() : false;
                 if (activeResize && distSq >= 4) {
                     // Grabbing a window border/titlebar: never show yarn, never hide resize arrows, play tug animation!
                     suppressYarnThisDrag = true;
@@ -1295,6 +1329,10 @@ struct App {
                     ensureController(dipX, dipY, now);
                     ctrl->pointerMove(dipX, dipY, now);
                     beginResizeTug();
+                } else if (activeText && distSq >= 9) {
+                    // Selecting text with I-beam cursor: suppress yarn ball and fade cat semi-transparent.
+                    suppressYarnThisDrag = true;
+                    textSelecting = true;
                 } else if (activeDrag) {
                     // Real OS file drag confirmed: hide yarn with zero flash & enter Stretch push pose
                     suppressYarnThisDrag = true;
@@ -1411,8 +1449,15 @@ struct App {
             ctx.restore();
         }
 
+        // Smoothly fade cat semi-transparent while selecting text so selected content stays legible.
+        double targetCatOp = textSelecting ? 0.32 : 1.0;
+        double opRate = textSelecting ? 18.0 : 14.0;
+        catOpacity += (targetCatOp - catOpacity) * (1.0 - std::exp(-dt * opRate));
+        if (std::fabs(targetCatOp - catOpacity) < 0.01) catOpacity = targetCatOp;
+        uint8_t catAlpha = static_cast<uint8_t>(std::lround(std::clamp(catOpacity, 0.0, 1.0) * 255.0));
+
         // Keep self-test/bench sprite windows fully transparent so automated verification never flashes on screen.
-        catWin.present(physX, physY, selfTest ? 0 : 255);
+        catWin.present(physX, physY, selfTest ? 0 : catAlpha);
 
         if (fileDragging && !filePushGrabbed) {
             filePushGrabbed = ctrl->grab(0.0, 0.0);
