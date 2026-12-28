@@ -27,9 +27,9 @@
 - [美术素材与使用范围](ASSETS_LICENSE.md)列出各类素材的来源、授权状态和使用注意事项。
 - [项目致谢](CREDITS.md)记录上游代码、角色参考和制作分工。
 
-## v1.1.0 发布与核验（推荐下载）
+## v1.1.1 发布与核验（推荐下载）
 
-最新版本 [GitHub Release v1.1.0](https://github.com/mutianliao155-art/catcursor-gemini/releases/latest) 已发布（提交 `e84a418`）。**请优先下载 `catcursor-gemini-v1.1.0-win64.zip`**，完整解压后保留目录结构，直接双击根目录 `catcursor.exe` 即可运行。
+最新版本 [GitHub Release v1.1.1](https://github.com/mutianliao155-art/catcursor-gemini/releases/latest) 已发布。**请优先下载 `catcursor-gemini-v1.1.1-win64.zip`**，完整解压后保留目录结构，直接双击根目录 `catcursor.exe` 即可运行。
 
 | 项目 | 核验结果 |
 | --- | --- |
@@ -122,6 +122,7 @@ $pe = [BitConverter]::ToInt32($bytes, 0x3C)
 
 ## 本阶段升级记录（2026-12-27 ~ 2026-12-28）
 
+- [x] **v1.1.1 骨骼手部视觉精修**：躯干默认优先使用高清原画 `assets/sprites/rig/torso.png` 展现自然精致的女仆双手，移除突兀的程序化线条手臂叠加，同时完整保留独立动态双耳、12 张姿态、滚轮 360° 空翻与全部 v1.1 新特性。
 - [x] **v1.1.0 动作丰富化与 8 层骨骼升级**：新增 4 张新姿态（`stretch`、`startle`、`pounce`、`happy`）与 6 张骨骼拆件（`head_base`、`ear_l`、`ear_r`、`torso_base`、`arm_l`、`arm_r`），升级 8 层混合骨骼、正反 360° 滚轮空翻、Dash 前摇冲刺、起居链与拖球转文字选择状态释放；通过离屏全检、`--self-test`、`--bench-gemini 20` 及启停守护恢复实测并发布 `v1.1.0` Release。
 - [x] **v1.0.1 通用 x86-64 兼容修复**：`build.ps1` 指定 `-target x86_64-windows-gnu -mcpu=x86_64` 移除 AVX-512 指令，兼容所有 64 位 Windows 10/11 电脑（含 Intel 12–14 代酷睿）；`start.ps1` 兼容 Release 根目录 `catcursor.exe`；同步新增 README 6 层骨骼动图预览。
 - [x] **GUI 无黑框**：`build.ps1` 使用 `-Wl,--subsystem,windows` 链接参数，编译产出 PE `Subsystem=2`（`WINDOWS_GUI`），双击启动不再弹出常驻 CMD 窗口。

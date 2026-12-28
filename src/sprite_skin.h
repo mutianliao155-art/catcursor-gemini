@@ -988,9 +988,13 @@ private:
         double shFrontX0 = shBaseX + dir * shSpread * std::cos(bodyTilt);
         double shFrontY0 = shBaseY + dir * shSpread * std::sin(bodyTilt);
 
-        // --- Layer 2: Back articulated arm (behind torso) ---
-        drawArmLayer(ctx, shBackX0, shBackY0, catScale, dpiScale, dir, flipAbs,
-                     phi + kPi, true, bodyRotTotal, rp, wholeBodyRot, rollPivotX, rollPivotY);
+        const bool useOriginalTorso = torsoBmp_.valid();
+
+        // --- Layer 2: Back articulated arm (only when falling back to arm-cleaned torso) ---
+        if (!useOriginalTorso) {
+            drawArmLayer(ctx, shBackX0, shBackY0, catScale, dpiScale, dir, flipAbs,
+                         phi + kPi, true, bodyRotTotal, rp, wholeBodyRot, rollPivotX, rollPivotY);
+        }
 
         // --- Layer 3 & 4: Back & Front 2-bone IK legs ---
         double legOff = 3.6 * flipAbs * catScale;
@@ -999,8 +1003,8 @@ private:
         drawIkLeg(ctx, hipX + dir * legOff, hipY - 1.0 * catScale,
                   catScale, dpiScale, dir, flipAbs, phi, false, rp, wholeBodyRot, rollPivotX, rollPivotY);
 
-        // --- Layer 5: High-res Maid Torso PNG (arm-cleaned so no ghost 4-arms!) ---
-        const Bitmap& activeTorso = torsoNoArmsBmp_.valid() ? torsoNoArmsBmp_ : torsoBmp_;
+        // --- Layer 5: High-res Maid Torso PNG (prefer clean original artwork with natural maid hands) ---
+        const Bitmap& activeTorso = useOriginalTorso ? torsoBmp_ : torsoNoArmsBmp_;
         double torsoPivX, torsoPivY;
         applyWholeRot(hipX, hipY + 1.5 * catScale, torsoPivX, torsoPivY);
         blitTransformPbgra(ctx, activeTorso,
@@ -1010,9 +1014,11 @@ private:
                            effFlip * squashX, squashY,
                            bodyRotTotal);
 
-        // --- Layer 6: Front articulated arm (in front of torso) ---
-        drawArmLayer(ctx, shFrontX0, shFrontY0, catScale, dpiScale, dir, flipAbs,
-                     phi, false, bodyRotTotal, rp, wholeBodyRot, rollPivotX, rollPivotY);
+        // --- Layer 6: Front articulated arm (only when falling back to arm-cleaned torso) ---
+        if (!useOriginalTorso) {
+            drawArmLayer(ctx, shFrontX0, shFrontY0, catScale, dpiScale, dir, flipAbs,
+                         phi, false, bodyRotTotal, rp, wholeBodyRot, rollPivotX, rollPivotY);
+        }
 
         // --- Layer 7: High-res Head PNG (ear-separated) + Live Blinking & Mood Eyes ---
         double neckDistDip = 26.2 * catScale * squashY;
