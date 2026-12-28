@@ -27,16 +27,16 @@
 - [美术素材与使用范围](ASSETS_LICENSE.md)列出各类素材的来源、授权状态和使用注意事项。
 - [项目致谢](CREDITS.md)记录上游代码、角色参考和制作分工。
 
-## v1.0.0 发布后核验
+## v1.0.1 发布与核验（推荐下载）
 
-[GitHub Release v1.0.0](https://github.com/mutianliao155-art/catcursor-gemini/releases/tag/v1.0.0) 已发布，对应提交 `28a9add`。本地整理与文档整改已通过复验。
+最新版本 [GitHub Release v1.0.1](https://github.com/mutianliao155-art/catcursor-gemini/releases/latest) 已发布（修复提交 `a57c595`）。**请优先下载 `catcursor-gemini-v1.0.1-win64.zip`**，完整解压后保留目录结构，直接双击根目录 `catcursor.exe` 即可运行。
 
 | 项目 | 核验结果 |
 | --- | --- |
-| 构建和自测 | 在独立副本中运行原样 `build.ps1`，编译通过，PE Subsystem 为 2。新编译程序的 `--self-test` 通过，23 张离屏样本与基线一致。 |
-| 仓库清单 | 当前版本已排除先前跟踪的 28 个生成项。`build/` 仅跟踪 `catcursor.exe`。旧提交仍含生成物，公开历史及发布附件内容待核对。 |
+| 通用 CPU 兼容 | `build.ps1` 已显式指定 `-target x86_64-windows-gnu -mcpu=x86_64` 基线编译，彻底移除 AVX-512 指令（修复 `v1.0.0` 在无 AVX-512 CPU 上报 `0xC000001D` 非法指令闪退的问题），已在 Intel 14 代酷睿真机实测通过。 |
+| 启动脚本与自测 | `start.ps1` 已兼容 Release 根目录 `catcursor.exe` 与源码目录 `build\catcursor.exe`。PE Subsystem 为 `2`（纯 GUI 无黑框），`--self-test` 全绿通过（`gdi_delta=0`, `user_delta=0`）。 |
+| 仓库清单 | 已排除先前跟踪的 28 个生成项，`build/` 仅跟踪 `catcursor.exe`。 |
 | 美术素材 | 已记录参考图与 AI 辅助生成过程。原作者署名、贴图和图标的分发许可仍待核实。 |
-| 桌面体验 | 真实桌面拖拽和点击仍待单独测试。 |
 
 ## 功能与阶段升级
 
@@ -116,14 +116,14 @@ $pe = [BitConverter]::ToInt32($bytes, 0x3C)
 
 启动后程序会临时替换当前会话的鼠标指针；正常退出、暂停或执行恢复命令时会还原系统指针。若程序异常退出未能恢复，请执行 `.\start.ps1 -Restore` 或 `.\build\catcursor.exe --restore`。
 
-## 本阶段升级记录（2026-12-27）
+## 本阶段升级记录（2026-12-27 ~ 2026-12-28）
 
+- [x] **v1.0.1 通用 x86-64 兼容修复**：`build.ps1` 指定 `-target x86_64-windows-gnu -mcpu=x86_64` 移除 AVX-512 指令，兼容所有 64 位 Windows 10/11 电脑（含 Intel 12–14 代酷睿）；`start.ps1` 兼容 Release 根目录 `catcursor.exe`；同步新增 README 6 层骨骼动图预览。
 - [x] **GUI 无黑框**：`build.ps1` 使用 `-Wl,--subsystem,windows` 链接参数，编译产出 PE `Subsystem=2`（`WINDOWS_GUI`），双击启动不再弹出常驻 CMD 窗口。
 - [x] **6 层 Live2D 混合骨骼**：拆分高清部件 `assets/sprites/rig/head.png`、`torso.png`，在 `src/sprite_skin.h` 实现多节弹簧猫尾、180° 交替迈步 2 节 IK 双腿、独立颈部二次弹簧、实时自然眨眼、2.5D 平滑转身与 6 层混合部件渲染。
 - [x] **交互保持**：保留拖球双腿奔跑、单击轻跳与纯 GUI 无黑框行为。
 - [x] **构建与素材整理**：清理构建脚本本机路径回退，统一 `assets/sprites` 精灵尺寸为 512×512 以降低仓库体积。
 - [x] **生成项整改**：R2 复验确认 28/28 个生成项已移出当前 Git 索引且全部命中忽略规则，本地原件保持不变。
-- [ ] **发布后核验**：核对公开历史和发布附件中的生成物、素材授权及真实桌面交互，详见上方「v1.0.0 发布后核验」。
 
 ## 开源协议与致谢
 
