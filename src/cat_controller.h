@@ -37,6 +37,16 @@ public:
         GripOut grip;
         double away = 0;
         const char* state = "idle";
+        // v1.1 action & physics telemetry (zero-allocation scalars)
+        double rollDir = 1.0;
+        double rollProgress = 0.0;
+        double stateTime = 0.0;
+        double dashWindup = 0.0; // >0..1 during 0.12s pre-dash crouch anticipation
+        bool dashActive = false; // true while launching across screen after windup
+        bool pawCombo = false;   // double-click / combo / middle-click high flip
+        double pawTime = 0.0;
+        bool pushing = false;    // true for real yarn/file/window drag; false for standalone stretch
+        bool startled = false;   // brief startled fluff on abrupt wake
     };
 
     CatController(double initX = 0, double initY = 0, double initScale = 1.0, bool reducedMotion = false)
@@ -147,7 +157,7 @@ public:
         double dist = std::hypot(x - RA_.x, y - RA_.y);
         double dtMs = RA_.hasT ? (nowMs - RA_.t) : 1e9;
         if (dtMs < 0.0) nowMs = RA_.t;
-        bool jumped = (dist > TUNE_JUMP_PX && (dtMs > 70.0 || !RA_.seen));
+        bool jumped = (dist > TUNE_JUMP_PX && (dtMs > 70.0 || !RA_.seen)) || (dist > 340.0);
         RA_.x = x; RA_.y = y; RA_.t = nowMs; RA_.hasT = true; RA_.seen = true;
         if (jumped) {
             startDash();
@@ -167,7 +177,8 @@ public:
         if (S == 0.0 || !std::isfinite(S)) return;
         bA_.d += clamp(S, -600.0, 600.0);
         bA_.dir = (S >= 0.0) ? 1.0 : -1.0;
-        bA_.until = std::max(bA_.until, std::min(nowMs, lV_ + 100.0) + TUNE_ROLL_QUIET * 1000.0);
+        double refMs = hasLastOut_ ? std::min(nowMs, lV_ + 100.0) : nowMs;
+        bA_.until = std::max(bA_.until, refMs + TUNE_ROLL_QUIET * 1000.0);
     }
 
     void press(PawSide side, double x, double y, double nowMs) {
@@ -175,6 +186,13 @@ public:
         IA_.active = false;
         zA_.reset();
         XA_ = 0.0; Sq_ = {RA_.x, RA_.y}; FA_ = 0.0;
+        if (nowMs - lastPressMs_ >= 0.0 && nowMs - lastPressMs_ <= 360.0) {
+            ++pressStreak_;
+        } else {
+            pressStreak_ = 1;
+        }
+        lastPressMs_ = nowMs;
+        bool isCombo = (side == PawSide::Both || pressStreak_ >= 2);
         if (pA_.name == ClipId::SpinFall || (mA_.active && mA_.on)) return;
         if (hasQueuedDashPress_) {
             eA_.push_back(side);
@@ -188,7 +206,7 @@ public:
             eA_.push_back(side);
             return;
         }
-        queuePaw(side);
+        queuePaw(side, isCombo);
     }
 
     void meow(double loud = 1.0) {
@@ -264,7 +282,8 @@ public:
         auto resetIdle = [&]() { XA_ = 0; Sq_ = {RA_.x, RA_.y}; FA_ = 24.0; };
         if (id == ClipId::PawLeft || id == ClipId::PawRight || id == ClipId::PawBoth) {
             if (pA_.name != ClipId::SpinFall) {
-                queuePaw(id == ClipId::PawLeft ? PawSide::Left : (id == ClipId::PawRight ? PawSide::Right : PawSide::Both));
+                queuePaw(id == ClipId::PawLeft ? PawSide::Left : (id == ClipId::PawRight ? PawSide::Right : PawSide::Both),
+                         id == ClipId::PawBoth);
                 XA_ = 0;
             }
             return;
@@ -351,6 +370,7 @@ public:
             IA_.active = false; Z_.active = false; zA_.reset();
             switchState(ClipId::Roll, 0.15);
             pA_.v = 0.0; pA_.sum = 0.0;
+            pA_.hasRollTarget = false; pA_.rollTarget = 0.0; pA_.rollFinished = false;
             double CA = 65.0 * DEG * (std::sin(q_) > 0.0 ? 1.0 : -1.0);
             if (!w_.active && rq_ < TUNE_WALK_ON) Z_ = {true, CA, 260.0 / oA_};
         }
@@ -397,18 +417,49 @@ public:
             pA_.t += dt / meta.duration;
         } else if (pA_.name == ClipId::Roll) {
             XA_ = 0.0;
-            double sq = u ? (bA_.dir * mix(1.15, 3.0, ss(250.0, 4500.0, bA_.rate)))
-                          : ((pA_.v < 0.0 ? -1.0 : 1.0) * std::max(std::fabs(pA_.v), 3.3));
-            pA_.v += (sq - pA_.v) * (1.0 - std::exp(-dt / 0.07));
-            double Vq = pA_.t - 0.9;
-            pA_.t += pA_.v * dt;
-            pA_.sum += std::fabs(pA_.v) * dt;
-            double Mq = pA_.t - 0.9;
-            bool Jq = (std::floor(Vq) != std::floor(Mq)) || kA_;
-            if (!u && Jq && (pA_.sum > 0.6 || kA_)) {
-                if (!kA_) pA_.t = 0.9;
-                switchState(ClipId::Idle, 0.26);
+            if (u) {
+                pA_.rollFinished = false;
+                pA_.hasRollTarget = false;
+                double sq = bA_.dir * mix(1.15, 3.0, ss(250.0, 4500.0, bA_.rate));
+                pA_.v += (sq - pA_.v) * (1.0 - std::exp(-dt / 0.07));
+                pA_.t += pA_.v * dt;
+                pA_.sum += std::fabs(pA_.v) * dt;
+            } else if (kA_ || pA_.rollFinished) {
+                switchState(ClipId::Idle, 0.22);
                 nA_ = ClipId::Idle; WA_ = 0.0; Sq_ = {RA_.x, RA_.y}; FA_ = 0.0;
+            } else {
+                if (!pA_.hasRollTarget) {
+                    // Continuously settle to an exact integer full-turn (360 deg * k) so neither
+                    // forward nor reverse rolls truncate early or overshoot past +/-1.0 turn.
+                    double dir = (std::fabs(pA_.v) > 0.15) ? (pA_.v > 0.0 ? 1.0 : -1.0)
+                                                           : (bA_.dir >= 0.0 ? 1.0 : -1.0);
+                    double tgt = (dir > 0.0) ? std::ceil(pA_.t - 1e-6) : std::floor(pA_.t + 1e-6);
+                    if (pA_.sum < 0.5) {
+                        if (dir > 0.0 && tgt <= 0.0) tgt = 1.0;
+                        if (dir < 0.0 && tgt >= 0.0) tgt = -1.0;
+                    }
+                    pA_.rollTarget = tgt;
+                    pA_.hasRollTarget = true;
+                }
+                double rem = pA_.rollTarget - pA_.t;
+                double dir = (rem >= 0.0) ? 1.0 : -1.0;
+                double baseSpd = std::max(std::fabs(pA_.v), 3.0);
+                double wantSpd = baseSpd * mix(0.55, 1.0, ss(0.0, 0.20, std::fabs(rem)));
+                pA_.v += (dir * wantSpd - pA_.v) * (1.0 - std::exp(-dt / 0.045));
+                double step = pA_.v * dt;
+                if ((rem > 0.0 && step < 0.0) || (rem < 0.0 && step > 0.0)) {
+                    pA_.v = dir * std::max(std::fabs(pA_.v), wantSpd * 0.5);
+                    step = pA_.v * dt;
+                }
+                if (std::fabs(rem) <= 1e-4 || (rem > 0.0 && step >= rem) || (rem < 0.0 && step <= rem)) {
+                    pA_.sum += std::fabs(rem);
+                    pA_.t = pA_.rollTarget;
+                    pA_.v = 0.0;
+                    pA_.rollFinished = true;
+                } else {
+                    pA_.t += step;
+                    pA_.sum += std::fabs(step);
+                }
             }
         }
 
@@ -735,6 +786,7 @@ public:
         else if (tq_.active) stName = "meow";
         else if (KA == ClipId::Purr360 || KA == ClipId::Roll) stName = clips.meta(KA).name;
         else if (uA) stName = "loading";
+        else if (KA == ClipId::Idle && w_.active && w_.windup <= 0.0) stName = "dash";
         else if (KA == ClipId::Idle) stName = Z_.active ? "walk" : clips.meta(nA_).name;
         else stName = clips.meta(KA).name;
 
@@ -745,6 +797,21 @@ public:
         lastOut_.hotX = RA_.x;
         lastOut_.hotY = RA_.y;
         lastOut_.state = stName;
+        lastOut_.rollDir = (bA_.dir < 0.0) ? -1.0 : 1.0;
+        lastOut_.rollProgress = (KA == ClipId::Roll) ? pA_.t : 0.0;
+        if (KA == ClipId::Idle && mA_.active && mA_.on) {
+            lastOut_.stateTime = mA_.t;
+        } else {
+            lastOut_.stateTime = pA_.t;
+        }
+        lastOut_.dashWindup = (w_.active && w_.windup > 0.0 && w_.windupDur > 1e-4)
+                            ? clamp(1.0 - w_.windup / w_.windupDur, 0.001, 1.0)
+                            : 0.0;
+        lastOut_.dashActive = (w_.active && w_.windup <= 0.0);
+        lastOut_.pawCombo = j_.active && j_.combo;
+        lastOut_.pawTime = j_.active ? clamp(j_.t, 0.0, 1.0) : 0.0;
+        lastOut_.pushing = (mA_.active && mA_.on && mA_.until > 1e28);
+        lastOut_.startled = (KA == ClipId::Wake && !pA_.full && hq_ > 0.35);
         if (mA_.active && mA_.g > 0.02) {
             lastOut_.grip = {true, toScrX(mA_.x), toScrY(mA_.z), mA_.g, mA_.on};
         } else {
@@ -762,6 +829,7 @@ private:
     static constexpr double TUNE_RUN_ON = 185.0;
     static constexpr double TUNE_RUN_OFF = 130.0;
     static constexpr double TUNE_ROLL_QUIET = 0.16;
+    static constexpr double TUNE_DASH_WINDUP = 0.12;
 
     struct Vec2 { double x = 0, z = 0; };
     struct HistPt { double x, y, t; };
@@ -1073,7 +1141,10 @@ private:
     void startDash() {
         double dist = std::max(0.0, std::hypot(wq(RA_.x) - t_.x, Bq(RA_.y) - t_.z) - oA_);
         double curSpd = std::min(std::hypot(l_.x, l_.z), 900.0);
-        w_ = {true, std::max(curSpd, 220.0), clamp(dist / 0.32, 650.0, 2600.0)};
+        double maxSpd = clamp(dist / 0.32, 650.0, 2600.0);
+        bool keepWindup = (w_.active && w_.windup > 0.0);
+        double windup = keepWindup ? w_.windup : ((!kA_ && !w_.active && dist > 140.0) ? TUNE_DASH_WINDUP : 0.0);
+        w_ = {true, std::max(curSpd, 220.0), maxSpd, windup, TUNE_DASH_WINDUP};
     }
 
     void checkShake(double nowMs) {
@@ -1104,16 +1175,17 @@ private:
         }
     }
 
-    void queuePaw(PawSide side) {
+    void queuePaw(PawSide side, bool combo = false) {
         if (pA_.name == ClipId::Purr360) switchState(ClipId::Idle, 0.12);
         if (isRestClip(pA_.name) || pA_.name == ClipId::Wake || pA_.name == ClipId::Loading || pA_.name == ClipId::Roll) {
             switchState(ClipId::Idle, 0.13); WA_ = 0.0; nA_ = ClipId::Idle;
         }
         if (!j_.active) {
-            j_ = {}; j_.active = true; j_.side = side;
+            j_ = {}; j_.active = true; j_.side = side; j_.combo = (combo || side == PawSide::Both);
             xA_.clear();
             return;
         }
+        j_.combo = true;
         if (xA_.size() < 3) xA_.push_back(side);
         else xA_[2] = side;
     }
@@ -1196,10 +1268,16 @@ private:
         } else if (m > oA_) {
             double x = m - oA_, gA;
             if (w_.active) {
-                w_.max = std::min(2600.0, std::max(w_.max, x / 0.35));
-                w_.v = std::min({w_.v + std::max(w_.max / 0.09, 3600.0) * dt, w_.max, x / 0.065 + 60.0});
-                gA = std::max(0.0, x - w_.v * dt);
-                if (gA < 5.0) w_.active = false;
+                if (w_.windup > 0.0) {
+                    w_.windup = std::max(0.0, w_.windup - dt);
+                    w_.max = std::min(2600.0, std::max(w_.max, x / 0.30));
+                    gA = x; // Hold grounded in anticipation crouch for 0.12s before pounce launch
+                } else {
+                    w_.max = std::min(2600.0, std::max(w_.max, x / 0.32));
+                    w_.v = std::min({w_.v + std::max(w_.max / 0.075, 4200.0) * dt, w_.max, x / 0.055 + 80.0});
+                    gA = std::max(0.0, x - w_.v * dt);
+                    if (gA < 5.0) w_.active = false;
+                }
             } else {
                 // Smooth velocity-bounded chase (eliminates hard 34-unit leash teleport on sharp turns/flicks)
                 double targetSpd = mix(720.0, 2400.0, ss(35.0, 380.0, x));
@@ -1277,7 +1355,7 @@ private:
         if (!xA_.empty() && j_.hit && j_.t > hitAt_ + 0.08) {
             PawSide nxt = xA_.front();
             xA_.erase(xA_.begin());
-            j_ = {}; j_.active = true; j_.side = nxt; j_.t = 0.1; j_.chained = true;
+            j_ = {}; j_.active = true; j_.side = nxt; j_.t = 0.1; j_.chained = true; j_.combo = true;
             startBlend(0.07);
         }
         if (j_.t >= 1.0) { j_.active = false; XA_ = 0.0; return; }
@@ -1522,7 +1600,7 @@ private:
     // Root motion
     Vec2 t_{0, 0}, l_{0, 0}, C_{0, 0};
     double q_ = HA, V_ = 0.0, r_ = 0.0, g_ = HA;
-    struct { bool active = false; double v = 0, max = 0; } w_;
+    struct { bool active = false; double v = 0, max = 0, windup = 0, windupDur = 0.12; } w_;
     double chaseV_ = 720.0;
     double L_ = 0.0, EA_ = 0.0;
     bool P_ = false;
@@ -1534,11 +1612,13 @@ private:
     double rq_ = 0.0, WA_ = 0.0, vA_ = 0.0, jq_ = 0.0, YA_ = 0.0, vq_ = 0.0, hq_ = 0.0, oq_ = 0.0, XA_ = 0.0, FA_ = 0.0;
     ClipId nA_ = ClipId::Idle;
     struct { double x = 0, y = 0; } Sq_{0, 0};
-    struct { ClipId name = ClipId::Idle; double t = 0, hx = 0, hz = 0, len = 40, farTime = 0, v = 0, sum = 0; bool hasH = false, full = false; } pA_;
+    struct { ClipId name = ClipId::Idle; double t = 0, hx = 0, hz = 0, len = 40, farTime = 0, v = 0, sum = 0, rollTarget = 0; bool hasH = false, full = false, hasRollTarget = false, rollFinished = false; } pA_;
     bool mq_ = false;
     double qV_ = 0.0, uq_ = 0.0, yV_ = 0.0;
 
-    struct { bool active = false; PawSide side = PawSide::Left; double t = 0, hx = 0, hz = 0, mv = 0, cx = 0, cz = 0; bool hit = false, hasH = false, hasMv = false, chained = false; } j_;
+    struct { bool active = false; PawSide side = PawSide::Left; double t = 0, hx = 0, hz = 0, mv = 0, cx = 0, cz = 0; bool hit = false, hasH = false, hasMv = false, chained = false, combo = false; } j_;
+    double lastPressMs_ = -1e9;
+    int pressStreak_ = 0;
     std::vector<PawSide> xA_, eA_;
     bool hasQueuedDashPress_ = false;
     struct { bool active = false; double t = 0, clock = 0, loud = 1, to = 1; } tq_;

@@ -21,3 +21,9 @@
 如果你了解参考表情包或图标出处，或需要补充署名、调整使用范围、申请移除素材，请通过 [GitHub Issues](https://github.com/mutianliao155-art/catcursor-gemini/issues) 提供文件名和可公开的原始出处。请勿在公开问题中上传私人聊天记录或敏感凭证。
 
 [项目致谢](CREDITS.md) · [返回项目说明](README.md)
+
+## v1.1 新增素材
+
+- `stretch.png`、`startle.png`、`pounce.png`、`happy.png` 以项目现有 `idle.png` 为参考，最终由 Google Gemini 图像生成工具（Nano Banana，经 Antigravity 生成）制作并替换了早期 OpenAI 试作初稿。原参考角色与素材的改编及分发范围仍需核实，本文件不对其授予额外许可。
+- `head_base.png`、`ear_l.png`、`ear_r.png`、`torso_base.png` 从原有头部、躯干贴图经程序分层导出。`arm_l.png` 和 `arm_r.png` 由项目原生绘图器按肩部关节坐标生成。原始拆件保留供缺图回退。
+- 八层按渲染顺序为弹簧尾巴、后臂、后腿、前腿、躯干、前臂、头部和双耳。双腿使用逆向运动学，尾巴和眨眼由程序实时绘制。素材数量与渲染层数不同。

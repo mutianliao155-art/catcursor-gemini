@@ -1181,6 +1181,7 @@ struct App {
     }
 
     void switchYarnToTextSelect() {
+        if (yarnHeld && ctrl) ctrl->drop();
         if (dragging) {
             dragging = false;
             if (drawn) applyCursor(false, true);
@@ -1437,8 +1438,21 @@ struct App {
         if (coat == cat::CatCoat::Gemini && spriteSkin.ready()) {
             rig.drawShadowAndFxPass(ctx, p.pose, opts, -1);
             ctx.restore();
+            cat::SpriteSkin::DrawExtra extra;
+            extra.cursorDipX = p.hotX - winDipX;
+            extra.cursorDipY = p.hotY - winDipY;
+            extra.hasCursor = true;
+            extra.rollDir = p.rollDir;
+            extra.rollProgress = p.rollProgress;
+            extra.stateTime = p.stateTime;
+            extra.dashWindup = p.dashWindup;
+            extra.dashActive = p.dashActive;
+            extra.pawCombo = p.pawCombo;
+            extra.pawTime = p.pawTime;
+            extra.startled = p.startled;
+            bool isPushingNow = p.pushing || ((p.grip.valid && p.grip.on) && (yarnHeld || fileDragging || resizeDragging));
             spriteSkin.draw(ctx, p.x - winDipX, p.y - winDipY, p.scale, dpiScale,
-                            p.state, p.pose, p.grip.valid && p.grip.on, now, p.x, p.y, true);
+                            p.state, p.pose, isPushingNow, now, p.x, p.y, true, extra);
             ctx.save();
             ctx.scale(dpiScale, dpiScale);
             ctx.translate(-winDipX, -winDipY);
@@ -1962,7 +1976,10 @@ int runRenderSamples(const std::wstring& outDir) {
     // Also render Gemini sprite skin visual samples if assets\sprites is available.
     cat::SpriteSkin gSkin;
     if (gSkin.loadFromExeDir(getExeDir())) {
-        auto renderGeminiSample = [&](const wchar_t* fname, const char* st, cat::ClipId cid, double t, double yaw) {
+        auto renderGeminiSample = [&](const wchar_t* fname, const char* st, cat::ClipId cid, double t, double yaw,
+                                      bool gripping = false, const cat::SpriteSkin::DrawExtra& extra = {},
+                                      double nowMs = 100.0) {
+            gSkin.resetMotionState();
             cat::CatPose pose = clips.eval(cid, t, yaw);
             pose.root.yaw += yaw;
             canvas.resetState();
@@ -1974,7 +1991,7 @@ int runRenderSamples(const std::wstring& outDir) {
             opts.hasView = true; opts.view[0] = 0; opts.view[1] = 0; opts.view[2] = 300; opts.view[3] = 300;
             rig.drawShadowAndFxPass(canvas, pose, opts, -1);
             canvas.restore();
-            gSkin.draw(canvas, 150.0, 190.0, 1.0, DPI, st, pose, false, 100.0);
+            gSkin.draw(canvas, 150.0, 190.0, 1.0, DPI, st, pose, gripping, nowMs, 0.0, 0.0, false, extra);
             canvas.save();
             canvas.scale(DPI, DPI);
             rig.drawShadowAndFxPass(canvas, pose, opts, +1);
@@ -1983,6 +2000,241 @@ int runRenderSamples(const std::wstring& outDir) {
         };
         renderGeminiSample(L"00_gemini_idle.png", "idle", cat::ClipId::Idle, 0.0, 45 * cat::DEG);
         renderGeminiSample(L"00_gemini_run_left.png", "run", cat::ClipId::Run, 0.25, -45 * cat::DEG);
+
+        // v1.1 full action coverage visual samples + contact sheet
+        struct V11Case {
+            const wchar_t* fname;
+            const char* state;
+            cat::ClipId clip;
+            double t;
+            double yaw;
+            bool gripping;
+            cat::SpriteSkin::DrawExtra extra;
+            double nowMs;
+        };
+        cat::SpriteSkin::DrawExtra exGaze{};
+        exGaze.hasCursor = true; exGaze.cursorDipX = 220.0; exGaze.cursorDipY = 120.0;
+        cat::SpriteSkin::DrawExtra exRollFwd{};
+        exRollFwd.rollDir = 1.0; exRollFwd.rollProgress = 0.36;
+        cat::SpriteSkin::DrawExtra exRollBack{};
+        exRollBack.rollDir = -1.0; exRollBack.rollProgress = 0.36;
+        cat::SpriteSkin::DrawExtra exLie{};
+        exLie.stateTime = 0.50;
+        cat::SpriteSkin::DrawExtra exWake{};
+        exWake.stateTime = 0.52;
+        cat::SpriteSkin::DrawExtra exStretch{};
+        exStretch.stateTime = 0.50;
+        cat::SpriteSkin::DrawExtra exPawL{};
+        exPawL.pawTime = 0.45;
+        cat::SpriteSkin::DrawExtra exPawR{};
+        exPawR.pawTime = 0.45;
+        cat::SpriteSkin::DrawExtra exPawCombo{};
+        exPawCombo.pawCombo = true; exPawCombo.pawTime = 0.42;
+        cat::SpriteSkin::DrawExtra exLoad{};
+        exLoad.stateTime = 0.20;
+        cat::SpriteSkin::DrawExtra exWindup{};
+        exWindup.dashWindup = 0.85;
+        cat::SpriteSkin::DrawExtra exPounce{};
+        exPounce.dashActive = true;
+        cat::SpriteSkin::DrawExtra exStartle{};
+        exStartle.startled = true;
+
+        const V11Case v11Cases[] = {
+            {L"v11_01_idle.png",        "idle",     cat::ClipId::Idle,     0.0,  45 * cat::DEG, false, {},         100.0},
+            {L"v11_02_gaze_tilt.png",   "idle",     cat::ClipId::Idle,     0.0,  45 * cat::DEG, false, exGaze,     100.0},
+            {L"v11_03_run.png",         "run",      cat::ClipId::Run,      0.25, 45 * cat::DEG, false, {},         100.0},
+            {L"v11_04_brake.png",       "brake",    cat::ClipId::Idle,     0.0,  45 * cat::DEG, false, {},         100.0},
+            {L"v11_05_roll_fwd.png",    "roll",     cat::ClipId::Roll,     0.36, 45 * cat::DEG, false, exRollFwd,  100.0},
+            {L"v11_06_roll_back.png",   "roll",     cat::ClipId::Roll,     0.36, 45 * cat::DEG, false, exRollBack, 100.0},
+            {L"v11_07_sit.png",         "sit",      cat::ClipId::Sit,      0.50, 45 * cat::DEG, false, {},         100.0},
+            {L"v11_08_liedown.png",     "lieDown",  cat::ClipId::LieDown,  0.50, 45 * cat::DEG, false, exLie,      100.0},
+            {L"v11_09_wake.png",        "wake",     cat::ClipId::Wake,     0.52, 45 * cat::DEG, false, exWake,     100.0},
+            {L"v11_10_stretch.png",     "stretch",  cat::ClipId::Stretch,  0.50, 45 * cat::DEG, false, exStretch,  100.0},
+            {L"v11_11_paw_left.png",    "pawLeft",  cat::ClipId::PawLeft,  0.45, 45 * cat::DEG, false, exPawL,     100.0},
+            {L"v11_12_paw_right.png",   "pawRight", cat::ClipId::PawRight, 0.45, 45 * cat::DEG, false, exPawR,     100.0},
+            {L"v11_13_paw_combo.png",   "pawBoth",  cat::ClipId::PawBoth,  0.42, 45 * cat::DEG, false, exPawCombo, 100.0},
+            {L"v11_14_loading.png",     "loading",  cat::ClipId::Loading,  0.35, 45 * cat::DEG, false, exLoad,     100.0},
+            {L"v11_15_dash_windup.png", "idle",     cat::ClipId::Idle,     0.0,  45 * cat::DEG, false, exWindup,   140.0},
+            {L"v11_16_pounce.png",      "pounce",   cat::ClipId::Run,      0.20, 45 * cat::DEG, false, exPounce,   100.0},
+            {L"v11_17_startle.png",     "startle",  cat::ClipId::Wake,     0.20, 45 * cat::DEG, false, exStartle,  120.0},
+            {L"v11_18_happy.png",       "happy",    cat::ClipId::Idle,     0.0,  45 * cat::DEG, false, {},         100.0},
+            {L"v11_19_push_yarn.png",   "run",      cat::ClipId::Run,      0.22, 45 * cat::DEG, true,  {},         100.0},
+            {L"v11_20_sleep.png",       "sleep",    cat::ClipId::Sleep,    0.35, 45 * cat::DEG, false, {},         100.0},
+        };
+
+        // Compose a 5x4 contact sheet (1125x900) for fast visual inspection alongside individual PNGs
+        constexpr int COLS = 5, ROWS = 4, CELL = 225;
+        cat::Canvas2D sheet;
+        sheet.resize(COLS * CELL, ROWS * CELL, nullptr);
+        sheet.clear();
+        for (int idx = 0; idx < 20; ++idx) {
+            const auto& vc = v11Cases[idx];
+            renderGeminiSample(vc.fname, vc.state, vc.clip, vc.t, vc.yaw, vc.gripping, vc.extra, vc.nowMs);
+            int col = idx % COLS, row = idx / COLS;
+            uint32_t bg = ((col + row) & 1) ? 0xFFEAE7F3u : 0xFFF7F5FCu;
+            for (int sy = 0; sy < CELL; ++sy) {
+                int srcY = sy * 2;
+                uint32_t* dstRow = sheet.pixels() + static_cast<size_t>(row * CELL + sy) * (COLS * CELL) + col * CELL;
+                const uint32_t* srcRow = canvas.pixels() + static_cast<size_t>(srcY) * W;
+                for (int sx = 0; sx < CELL; ++sx) {
+                    uint32_t sp = srcRow[sx * 2];
+                    uint32_t sa = sp >> 24;
+                    if (sa == 0) {
+                        dstRow[sx] = bg;
+                    } else if (sa == 255) {
+                        dstRow[sx] = sp;
+                    } else {
+                        uint32_t inv = 255 - sa;
+                        uint32_t ob = std::min<uint32_t>(255, (sp & 0xFF) + (((bg & 0xFF) * inv + 127) / 255));
+                        uint32_t og = std::min<uint32_t>(255, ((sp >> 8) & 0xFF) + ((((bg >> 8) & 0xFF) * inv + 127) / 255));
+                        uint32_t or_ = std::min<uint32_t>(255, ((sp >> 16) & 0xFF) + ((((bg >> 16) & 0xFF) * inv + 127) / 255));
+                        dstRow[sx] = ob | (og << 8) | (or_ << 16) | 0xFF000000u;
+                    }
+                }
+            }
+        }
+        savePremulBgraAsPng(outDir + L"\\v11_gemini_sheet.png", sheet.pixels(), COLS * CELL, ROWS * CELL, false);
+
+        // 1) Controller-driven Roll continuity strip (2x6): Row 0 = single forward notch 0->360->land, Row 1 = single reverse notch 0->-360->land
+        {
+            constexpr int RCOLS = 6, RROWS = 2, RCELL = 225;
+            cat::Canvas2D rSheet;
+            rSheet.resize(RCOLS * RCELL, RROWS * RCELL, nullptr);
+            rSheet.clear();
+
+            auto blitCell = [&](int col, int row) {
+                uint32_t bg = ((col + row) & 1) ? 0xFFEAE7F3u : 0xFFF7F5FCu;
+                for (int sy = 0; sy < RCELL; ++sy) {
+                    int srcY = sy * 2;
+                    uint32_t* dstRow = rSheet.pixels() + static_cast<size_t>(row * RCELL + sy) * (RCOLS * RCELL) + col * RCELL;
+                    const uint32_t* srcRow = canvas.pixels() + static_cast<size_t>(srcY) * W;
+                    for (int sx = 0; sx < RCELL; ++sx) {
+                        uint32_t sp = srcRow[sx * 2];
+                        uint32_t sa = sp >> 24;
+                        if (sa == 0) dstRow[sx] = bg;
+                        else if (sa == 255) dstRow[sx] = sp;
+                        else {
+                            uint32_t inv = 255 - sa;
+                            uint32_t ob = std::min<uint32_t>(255, (sp & 0xFF) + (((bg & 0xFF) * inv + 127) / 255));
+                            uint32_t og = std::min<uint32_t>(255, ((sp >> 8) & 0xFF) + ((((bg >> 8) & 0xFF) * inv + 127) / 255));
+                            uint32_t or_ = std::min<uint32_t>(255, ((sp >> 16) & 0xFF) + ((((bg >> 16) & 0xFF) * inv + 127) / 255));
+                            dstRow[sx] = ob | (og << 8) | (or_ << 16) | 0xFF000000u;
+                        }
+                    }
+                }
+            };
+
+            auto captureRollRow = [&](int row, double scrollDelta) {
+                cat::CatController rc(150.0, 190.0, 1.0, false);
+                rc.setBounds(600.0, 600.0);
+                gSkin.resetMotionState();
+                double tm = 100.0;
+                rc.update(0.016, tm);
+                rc.scroll(0.0, scrollDelta, tm);
+                const double targets[5] = {0.10, 0.30, 0.52, 0.78, 0.995};
+                bool captured[6] = {};
+                bool sawRoll = false;
+                for (int f = 0; f < 90; ++f) {
+                    tm += 16.0;
+                    auto out = rc.update(0.016, tm);
+                    canvas.resetState();
+                    canvas.clear();
+                    canvas.save();
+                    canvas.scale(DPI, DPI);
+                    cat::CatRig::DrawOpts opts;
+                    opts.x = 150.0; opts.y = 190.0; opts.scale = 1.0; opts.coat = cat::CatCoat::Gemini;
+                    opts.hasView = true; opts.view[0] = 0; opts.view[1] = 0; opts.view[2] = 300; opts.view[3] = 300;
+                    rig.drawShadowAndFxPass(canvas, out.pose, opts, -1);
+                    canvas.restore();
+                    cat::SpriteSkin::DrawExtra ex{};
+                    ex.rollDir = out.rollDir;
+                    ex.rollProgress = out.rollProgress;
+                    ex.stateTime = out.stateTime;
+                    gSkin.draw(canvas, 150.0, 190.0, 1.0, DPI, out.state, out.pose, false, tm, out.x, out.y, true, ex);
+                    canvas.save();
+                    canvas.scale(DPI, DPI);
+                    rig.drawShadowAndFxPass(canvas, out.pose, opts, +1);
+                    canvas.restore();
+
+                    if (std::strcmp(out.state, "roll") == 0) {
+                        sawRoll = true;
+                        double ap = std::fabs(out.rollProgress);
+                        for (int k = 0; k < 5; ++k) {
+                            if (!captured[k] && ap >= targets[k]) {
+                                captured[k] = true;
+                                blitCell(k, row);
+                            }
+                        }
+                    } else if (sawRoll && !captured[5]) {
+                        captured[5] = true;
+                        blitCell(5, row);
+                        break;
+                    }
+                }
+            };
+            captureRollRow(0, 120.0);
+            captureRollRow(1, -120.0);
+            savePremulBgraAsPng(outDir + L"\\v11_roll_seq.png", rSheet.pixels(), RCOLS * RCELL, RROWS * RCELL, false);
+        }
+
+        // 2) LieDown -> Sleep smooth crossfade sequence strip (1x6)
+        {
+            constexpr int LCOLS = 6, LCELL = 225;
+            cat::Canvas2D lSheet;
+            lSheet.resize(LCOLS * LCELL, LCELL, nullptr);
+            lSheet.clear();
+            struct LieStep { const char* st; cat::ClipId cid; double t; };
+            const LieStep steps[LCOLS] = {
+                {"sit",     cat::ClipId::Sit,     0.50},
+                {"lieDown", cat::ClipId::LieDown, 0.35},
+                {"lieDown", cat::ClipId::LieDown, 0.62},
+                {"lieDown", cat::ClipId::LieDown, 0.76},
+                {"lieDown", cat::ClipId::LieDown, 0.88},
+                {"sleep",   cat::ClipId::Sleep,   0.35},
+            };
+            for (int k = 0; k < LCOLS; ++k) {
+                cat::SpriteSkin::DrawExtra ex{};
+                ex.stateTime = steps[k].t;
+                gSkin.resetMotionState();
+                cat::CatPose pose = clips.eval(steps[k].cid, steps[k].t, 45 * cat::DEG);
+                pose.root.yaw += 45 * cat::DEG;
+                canvas.resetState();
+                canvas.clear();
+                canvas.save();
+                canvas.scale(DPI, DPI);
+                cat::CatRig::DrawOpts opts;
+                opts.x = 150.0; opts.y = 190.0; opts.scale = 1.0; opts.coat = cat::CatCoat::Gemini;
+                opts.hasView = true; opts.view[0] = 0; opts.view[1] = 0; opts.view[2] = 300; opts.view[3] = 300;
+                rig.drawShadowAndFxPass(canvas, pose, opts, -1);
+                canvas.restore();
+                gSkin.draw(canvas, 150.0, 190.0, 1.0, DPI, steps[k].st, pose, false, 100.0, 0.0, 0.0, false, ex);
+                canvas.save();
+                canvas.scale(DPI, DPI);
+                rig.drawShadowAndFxPass(canvas, pose, opts, +1);
+                canvas.restore();
+
+                uint32_t bg = (k & 1) ? 0xFFEAE7F3u : 0xFFF7F5FCu;
+                for (int sy = 0; sy < LCELL; ++sy) {
+                    int srcY = sy * 2;
+                    uint32_t* dstRow = lSheet.pixels() + static_cast<size_t>(sy) * (LCOLS * LCELL) + k * LCELL;
+                    const uint32_t* srcRow = canvas.pixels() + static_cast<size_t>(srcY) * W;
+                    for (int sx = 0; sx < LCELL; ++sx) {
+                        uint32_t sp = srcRow[sx * 2];
+                        uint32_t sa = sp >> 24;
+                        if (sa == 0) dstRow[sx] = bg;
+                        else if (sa == 255) dstRow[sx] = sp;
+                        else {
+                            uint32_t inv = 255 - sa;
+                            uint32_t ob = std::min<uint32_t>(255, (sp & 0xFF) + (((bg & 0xFF) * inv + 127) / 255));
+                            uint32_t og = std::min<uint32_t>(255, ((sp >> 8) & 0xFF) + ((((bg >> 8) & 0xFF) * inv + 127) / 255));
+                            uint32_t or_ = std::min<uint32_t>(255, ((sp >> 16) & 0xFF) + ((((bg >> 16) & 0xFF) * inv + 127) / 255));
+                            dstRow[sx] = ob | (og << 8) | (or_ << 16) | 0xFF000000u;
+                        }
+                    }
+                }
+            }
+            savePremulBgraAsPng(outDir + L"\\v11_liedown_sleep_seq.png", lSheet.pixels(), LCOLS * LCELL, LCELL, false);
+        }
     }
     return 0;
 }
@@ -2071,6 +2323,298 @@ int runRenderCursors(const std::wstring& outPath) {
     return savePremulBgraAsPng(outPath, c.pixels(), W, H, false) ? 0 : 1;
 }
 
+struct V11VerifyResult {
+    bool ok = true;
+    bool rollFwdOk = true;
+    bool rollBackOk = true;
+    bool rollReverseOk = true;
+    bool restChainOk = true;
+    bool lieCrossfadeOk = true;
+    bool stretchPushOk = true;
+    bool pawOk = true;
+    bool loadingOk = true;
+    bool dashWindupOk = true;
+    bool skinRenderOk = true;
+    bool handleDeltaZero = true;
+    double rollFwdEnd = 0.0;
+    double rollFwdMaxStep = 0.0;
+    int rollFwdFrames = 0;
+    double rollBackEnd = 0.0;
+    double rollBackMaxStep = 0.0;
+    int rollBackFrames = 0;
+    double rollRevEnd = 0.0;
+    double rollRevMaxStep = 0.0;
+    int rollRevFrames = 0;
+    long skinGdiDelta = 0;
+    long skinUserDelta = 0;
+};
+
+// Pure offscreen, zero-side-effect v1.1 verification (no Win32 windows, no HKCU writes, no cursor changes)
+V11VerifyResult runV11OffscreenVerify() {
+    V11VerifyResult res{};
+
+    auto simRollNotch = [](double delta, double& outEnd, double& outMaxStep, int& outFrames, bool& outExited) {
+        cat::CatController c(500.0, 400.0, 0.78, false);
+        c.setBounds(2560.0, 1440.0);
+        double t = 100.0;
+        c.update(0.016, t);
+        c.scroll(0.0, delta, t);
+        bool entered = false;
+        outExited = false;
+        outEnd = 0.0;
+        outMaxStep = 0.0;
+        outFrames = 0;
+        double prevP = 0.0;
+        for (int i = 0; i < 120; ++i) {
+            t += 16.0;
+            auto out = c.update(0.016, t);
+            if (std::strcmp(out.state, "roll") == 0) {
+                if (entered) outMaxStep = std::max(outMaxStep, std::fabs(out.rollProgress - prevP));
+                entered = true;
+                prevP = out.rollProgress;
+                outEnd = out.rollProgress;
+                ++outFrames;
+            } else if (entered) {
+                outExited = true;
+                break;
+            }
+        }
+        return entered;
+    };
+
+    // 1a) Single forward scroll notch: must reach exact +1.0 turn (360 deg) cleanly without early 311-deg truncation
+    bool fwdExit = false;
+    bool fwdEnter = simRollNotch(120.0, res.rollFwdEnd, res.rollFwdMaxStep, res.rollFwdFrames, fwdExit);
+    if (!fwdEnter || !fwdExit || std::fabs(res.rollFwdEnd - 1.0) > 1e-4 || res.rollFwdMaxStep > 0.12) {
+        res.rollFwdOk = false;
+    }
+
+    // 1b) Single reverse scroll notch: must reach exact -1.0 turn (-360 deg) cleanly without overshooting past -1.0
+    bool backExit = false;
+    bool backEnter = simRollNotch(-120.0, res.rollBackEnd, res.rollBackMaxStep, res.rollBackFrames, backExit);
+    if (!backEnter || !backExit || std::fabs(res.rollBackEnd + 1.0) > 1e-4 || res.rollBackMaxStep > 0.12) {
+        res.rollBackOk = false;
+    }
+
+    // 1c) Mid-roll direction reversal: forward scroll -> reverse scroll mid-tumble -> continuous settle on exact integer turn
+    {
+        cat::CatController cr(500.0, 400.0, 0.78, false);
+        cr.setBounds(2560.0, 1440.0);
+        double t = 100.0;
+        cr.update(0.016, t);
+        cr.scroll(0.0, 120.0, t);
+        bool entered = false, reversedSent = false, sawNegVel = false, exited = false;
+        double prevP = 0.0;
+        for (int i = 0; i < 160; ++i) {
+            t += 16.0;
+            auto out = cr.update(0.016, t);
+            if (std::strcmp(out.state, "roll") == 0) {
+                if (entered) {
+                    double dp = out.rollProgress - prevP;
+                    res.rollRevMaxStep = std::max(res.rollRevMaxStep, std::fabs(dp));
+                    if (reversedSent && dp < -1e-4) sawNegVel = true;
+                }
+                entered = true;
+                prevP = out.rollProgress;
+                res.rollRevEnd = out.rollProgress;
+                ++res.rollRevFrames;
+                if (!reversedSent && out.rollProgress >= 0.30) {
+                    cr.scroll(0.0, -180.0, t);
+                    reversedSent = true;
+                } else if (reversedSent && i < 26) {
+                    cr.scroll(0.0, -180.0, t);
+                }
+            } else if (entered) {
+                exited = true;
+                break;
+            }
+        }
+        double distInt = std::fabs(res.rollRevEnd - std::round(res.rollRevEnd));
+        if (!entered || !reversedSent || !sawNegVel || !exited || distInt > 1e-4 || res.rollRevMaxStep > 0.12) {
+            res.rollReverseOk = false;
+        }
+    }
+
+    // 2) Sit -> LieDown -> Sleep -> Wake chain
+    {
+        cat::CatController c2(500.0, 400.0, 0.78, false);
+        c2.setBounds(2560.0, 1440.0);
+        c2.trigger(cat::ClipId::Sit);
+        if (std::strcmp(c2.update(0.016, 100.0).state, "sit") != 0) res.restChainOk = false;
+        c2.trigger(cat::ClipId::LieDown);
+        if (std::strcmp(c2.update(0.016, 116.0).state, "lieDown") != 0) res.restChainOk = false;
+        c2.trigger(cat::ClipId::Wake);
+        if (std::strcmp(c2.update(0.016, 132.0).state, "wake") != 0) res.restChainOk = false;
+    }
+
+    // 3) Stretch standalone (pushing==false) vs Push/Grab (pushing==true)
+    {
+        cat::CatController c3(500.0, 400.0, 0.78, false);
+        c3.setBounds(2560.0, 1440.0);
+        c3.trigger(cat::ClipId::Stretch);
+        auto stOut = c3.update(0.016, 100.0);
+        if (std::strcmp(stOut.state, "stretch") != 0 || stOut.pushing) res.stretchPushOk = false;
+        c3.grab(10.0, 0.0);
+        auto grOut = c3.update(0.016, 116.0);
+        if (std::strcmp(grOut.state, "stretch") != 0 || !grOut.pushing) res.stretchPushOk = false;
+    }
+
+    // 4) PawLeft / PawRight single vs double-click combo / PawBoth
+    {
+        cat::CatController c4(500.0, 400.0, 0.78, false);
+        c4.setBounds(2560.0, 1440.0);
+        c4.press(cat::PawSide::Left, 500.0, 400.0, 1000.0);
+        auto pl = c4.update(0.016, 1016.0);
+        if (std::strcmp(pl.state, "pawLeft") != 0 || pl.pawCombo) res.pawOk = false;
+        c4.press(cat::PawSide::Left, 500.0, 400.0, 1150.0);
+        auto pc = c4.update(0.016, 1166.0);
+        if (!pc.pawCombo) res.pawOk = false;
+
+        cat::CatController c4r(500.0, 400.0, 0.78, false);
+        c4r.setBounds(2560.0, 1440.0);
+        c4r.press(cat::PawSide::Right, 500.0, 400.0, 2000.0);
+        auto pr = c4r.update(0.016, 2016.0);
+        if (std::strcmp(pr.state, "pawRight") != 0 || pr.pawCombo) res.pawOk = false;
+    }
+
+    // 5) Loading state
+    {
+        cat::CatController c5(500.0, 400.0, 0.78, false);
+        c5.setBounds(2560.0, 1440.0);
+        c5.trigger(cat::ClipId::Loading);
+        if (std::strcmp(c5.update(0.016, 100.0).state, "loading") != 0) res.loadingOk = false;
+    }
+
+    // 6) Dash 0.12s anticipation windup -> active launch
+    {
+        cat::CatController c6(300.0, 400.0, 0.78, false);
+        c6.setBounds(2560.0, 1440.0);
+        c6.pointerMove(300.0, 400.0, 1000.0);
+        c6.update(0.016, 1016.0);
+        c6.pointerMove(1100.0, 400.0, 1120.0);
+        bool sawWindup = false, sawLaunch = false;
+        double dtT = 1120.0;
+        for (int i = 0; i < 25; ++i) {
+            dtT += 16.0;
+            auto dOut = c6.update(0.016, dtT);
+            if (dOut.dashWindup > 0.0) sawWindup = true;
+            if (dOut.dashActive) sawLaunch = true;
+        }
+        if (!sawWindup || !sawLaunch) res.dashWindupOk = false;
+    }
+
+    // 7) 8-layer SpriteSkin rendering across all states + LieDown->Sleep crossfade continuity + GDI/USER handle audit
+    DWORD skinGdiBefore = GetGuiResources(GetCurrentProcess(), GR_GDIOBJECTS);
+    DWORD skinUsrBefore = GetGuiResources(GetCurrentProcess(), GR_USEROBJECTS);
+    {
+        cat::SpriteSkin skinTest;
+        if (!skinTest.loadFromExeDir(getExeDir()) || !skinTest.rigReady() || skinTest.rigLayerCount() != 8) {
+            res.skinRenderOk = false;
+            res.lieCrossfadeOk = false;
+        } else {
+            cat::Canvas2D cTest;
+            cTest.resize(300, 300, nullptr);
+            const char* statesToRender[] = {
+                "idle", "run", "roll", "sit", "lieDown", "wake", "stretch",
+                "pawLeft", "pawRight", "pawBoth", "loading", "brake", "pounce", "startle", "happy", "sleep", "dizzy", "purr360"
+            };
+            cat::CatPose restPose = cat::CatPose::rest();
+            for (const char* stName : statesToRender) {
+                skinTest.resetMotionState();
+                cTest.resetState();
+                cTest.clear();
+                cat::SpriteSkin::DrawExtra ex{};
+                ex.hasCursor = true; ex.cursorDipX = 210.0; ex.cursorDipY = 95.0;
+                ex.rollDir = 1.0; ex.rollProgress = 0.35; ex.stateTime = 0.45;
+                ex.pawCombo = (std::strcmp(stName, "pawBoth") == 0);
+                ex.pawTime = 0.45;
+                ex.dashActive = (std::strcmp(stName, "pounce") == 0);
+                ex.startled = (std::strcmp(stName, "startle") == 0);
+                skinTest.draw(cTest, 150.0, 175.0, 1.0, 1.0, stName, restPose, false, 120.0, 0.0, 0.0, false, ex);
+                int nonZero = 0, opaqueBlackBox = 0;
+                const uint32_t* p = cTest.pixels();
+                for (int i = 0; i < 300 * 300; ++i) {
+                    uint32_t a = p[i] >> 24;
+                    if (a > 0) {
+                        ++nonZero;
+                        if (a == 255 && (p[i] & 0x00FFFFFFu) == 0) ++opaqueBlackBox;
+                    }
+                }
+                if (nonZero < 300 || opaqueBlackBox > nonZero / 2) {
+                    res.skinRenderOk = false;
+                }
+            }
+
+            // Verify LieDown -> Sleep crossfade produces smooth intermediate blended frames (not abrupt cut)
+            const double lieTs[] = {0.55, 0.70, 0.80, 0.90, 0.98};
+            std::vector<uint32_t> prevBuf;
+            for (double lt : lieTs) {
+                skinTest.resetMotionState();
+                cTest.resetState();
+                cTest.clear();
+                cat::SpriteSkin::DrawExtra ex{};
+                ex.stateTime = lt;
+                skinTest.draw(cTest, 150.0, 175.0, 1.0, 1.0, "lieDown", restPose, false, 120.0, 0.0, 0.0, false, ex);
+                int nonZero = 0;
+                for (int i = 0; i < 300 * 300; ++i) {
+                    if ((cTest.pixels()[i] >> 24) > 0) ++nonZero;
+                }
+                if (nonZero < 300) res.lieCrossfadeOk = false;
+                if (!prevBuf.empty()) {
+                    long long diffPixels = 0;
+                    for (int i = 0; i < 300 * 300; ++i) {
+                        if (cTest.pixels()[i] != prevBuf[i]) ++diffPixels;
+                    }
+                    // Adjacent frames across the crossfade band must actually evolve smoothly (non-zero delta)
+                    if (lt >= 0.70 && lt <= 0.90 && diffPixels == 0) res.lieCrossfadeOk = false;
+                }
+                prevBuf.assign(cTest.pixels(), cTest.pixels() + 300 * 300);
+            }
+        }
+    }
+    DWORD skinGdiAfter = GetGuiResources(GetCurrentProcess(), GR_GDIOBJECTS);
+    DWORD skinUsrAfter = GetGuiResources(GetCurrentProcess(), GR_USEROBJECTS);
+    res.skinGdiDelta = static_cast<long>(skinGdiAfter) - static_cast<long>(skinGdiBefore);
+    res.skinUserDelta = static_cast<long>(skinUsrAfter) - static_cast<long>(skinUsrBefore);
+    if (res.skinGdiDelta != 0 || res.skinUserDelta != 0) res.handleDeltaZero = false;
+
+    res.ok = res.rollFwdOk && res.rollBackOk && res.rollReverseOk && res.restChainOk &&
+             res.lieCrossfadeOk && res.stretchPushOk && res.pawOk && res.loadingOk &&
+             res.dashWindupOk && res.skinRenderOk && res.handleDeltaZero;
+    return res;
+}
+
+int runVerifyV11Cli(const std::wstring& reportPath) {
+    V11VerifyResult r = runV11OffscreenVerify();
+    if (!reportPath.empty()) {
+        std::ofstream f(reportPath, std::ios::trunc);
+        f << "status=" << (r.ok ? "ok" : "fail")
+          << " roll_fwd_ok=" << (r.rollFwdOk ? "true" : "false")
+          << " roll_fwd_end=" << r.rollFwdEnd
+          << " roll_fwd_max_step=" << r.rollFwdMaxStep
+          << " roll_fwd_frames=" << r.rollFwdFrames
+          << " roll_back_ok=" << (r.rollBackOk ? "true" : "false")
+          << " roll_back_end=" << r.rollBackEnd
+          << " roll_back_max_step=" << r.rollBackMaxStep
+          << " roll_back_frames=" << r.rollBackFrames
+          << " roll_rev_ok=" << (r.rollReverseOk ? "true" : "false")
+          << " roll_rev_end=" << r.rollRevEnd
+          << " roll_rev_max_step=" << r.rollRevMaxStep
+          << " roll_rev_frames=" << r.rollRevFrames
+          << " rest_chain_ok=" << (r.restChainOk ? "true" : "false")
+          << " lie_crossfade_ok=" << (r.lieCrossfadeOk ? "true" : "false")
+          << " stretch_push_ok=" << (r.stretchPushOk ? "true" : "false")
+          << " paw_ok=" << (r.pawOk ? "true" : "false")
+          << " loading_ok=" << (r.loadingOk ? "true" : "false")
+          << " dash_windup_ok=" << (r.dashWindupOk ? "true" : "false")
+          << " skin_render_ok=" << (r.skinRenderOk ? "true" : "false")
+          << " gdi_delta=" << r.skinGdiDelta
+          << " user_delta=" << r.skinUserDelta
+          << "\n";
+    }
+    return r.ok ? 0 : 4;
+}
+
 int runSelfTest(HINSTANCE hInst) {
     App app;
     app.hInst = hInst;
@@ -2079,6 +2623,7 @@ int runSelfTest(HINSTANCE hInst) {
     WNDCLASSW sc{};
     sc.lpfnWndProc = spriteWndProc;
     sc.hInstance = hInst;
+    const bool loadedSkin = app.spriteSkin.loadFromExeDir(getExeDir());
     sc.lpszClassName = L"CatCursorSpriteTest";
     RegisterClassW(&sc);
 
@@ -2117,6 +2662,15 @@ int runSelfTest(HINSTANCE hInst) {
         stepAt(p, act, 0, 120);
         if (std::strcmp(act, "drag") == 0 && !(app.yarnHeld && app.yarnActive)) return 2;
     }
+    // Exercise the actual selection fade on the real layered test window.
+    stepAt(p, "drag");
+    app.switchYarnToTextSelect();
+    for (int i=0; i<3; ++i) stepAt(p, "");
+    const bool faded = app.textSelecting && !app.yarnHeld && !app.yarnActive
+        && std::abs(app.catOpacity - 0.32) < 0.02;
+    app.cancelYarnImmediately();
+    for (int i=0; i<3; ++i) stepAt(p, "");
+    const bool textFadeOk = faded && !app.textSelecting && app.catOpacity > 0.98;
     // Exercise the other coats, including Jianzhou's sleeping expression.
     app.coat = cat::CatCoat::Orange;
     stepAt(p, "");
@@ -2414,18 +2968,29 @@ int runSelfTest(HINSTANCE hInst) {
         rc.setBounds(2560.0, 1440.0);
         if (!rc.setResizeTug(true)) dizzyOk = false;
         auto rout = rc.update(0.016, 2016.0);
-        if (std::strcmp(rout.state, "stretch") != 0) dizzyOk = false;
+        if (std::strcmp(rout.state, "stretch") != 0 || !rout.pushing) dizzyOk = false;
         rc.setResizeTug(false);
     }
+
+    // Verify v1.1 action coverage: 5 unlocked action groups, Roll 360-deg settle & reversal,
+    // LieDown->Sleep smooth crossfade, 0.12s Dash windup, 8-layer rig & graceful fallback
+    V11VerifyResult v11Res = runV11OffscreenVerify();
+    bool v11ActionsOk = v11Res.ok;
 
     PROCESS_MEMORY_COUNTERS_EX pmc{};
     GetProcessMemoryInfo(GetCurrentProcess(), reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&pmc), sizeof(pmc));
 
     std::ofstream log(getExeDir() + L"\\test.log", std::ios::trunc);
-    log << "status=ok"
+    const bool failed = (!textFadeOk || !app.drawn || visible < 100 || !clickThrough || sleepTier != 2 || !fsTestOk ||
+        !noTeleportOk || !remapOk || !yarnModeOk || !yarnZOk || !captureHideOk || !prefsOk ||
+        prefsRegSkipped || !dizzyOk || !v11ActionsOk);
+    log << (failed ? "status=failed" : "status=ok")
         << " sprite=" << app.catWin.width() << "x" << app.catWin.height()
         << " dpi=" << app.dpiScale
         << " visible_pixels=" << visible
+        << " gemini_loaded=" << (loadedSkin ? "true" : "false")
+        << " full_v11=" << (app.spriteSkin.completeV11() ? "true" : "false")
+        << " text_fade=" << (textFadeOk ? "true" : "false")
         << " click_through=" << (clickThrough ? "true" : "false")
         << " sleep_tier=" << sleepTier
         << " fs_detect=" << (fsTestOk ? "true" : "false")
@@ -2439,19 +3004,18 @@ int runSelfTest(HINSTANCE hInst) {
         << " prefs_reg_skipped=" << (prefsRegSkipped ? "true" : "false")
         << " prefs_reg_backend=" << prefsRegBackend
         << " dizzy_ok=" << (dizzyOk ? "true" : "false")
+        << " v11_actions_ok=" << (v11ActionsOk ? "true" : "false")
         << " gdi_delta=" << static_cast<long>(gdiAfter - gdiBefore)
         << " user_delta=" << static_cast<long>(usrAfter - usrBefore)
         << " private_kb=" << (pmc.PrivateUsage / 1024)
         << " working_set_kb=" << (pmc.WorkingSetSize / 1024)
         << "\n";
 
-    if (!app.drawn || visible < 100 || !clickThrough || sleepTier != 2 || !fsTestOk ||
-        !noTeleportOk || !remapOk || !yarnModeOk || !yarnZOk || !captureHideOk || !prefsOk ||
-        prefsRegSkipped || !dizzyOk) return 3;
+    if (failed) return 3;
     return 0;
 }
 
-int runBench(HINSTANCE hInst, int seconds) {
+int runBench(HINSTANCE hInst, int seconds, bool gemini = false) {
     App app;
     app.hInst = hInst;
     app.selfTest = true;
@@ -2477,7 +3041,8 @@ int runBench(HINSTANCE hInst, int seconds) {
     int frames = 0;
     double cur = start;
 
-    app.coat = cat::CatCoat::Orange; // worst-case coat (with tabby stripes + clip!)
+    if (gemini && (!app.spriteSkin.loadFromExeDir(getExeDir()) || !app.spriteSkin.completeV11())) return 5;
+    app.coat = gemini ? cat::CatCoat::Gemini : cat::CatCoat::Orange;
     while ((cur = nowMs()) < end) {
         double phase = (cur - start) / 1000.0;
         POINT p{
@@ -2486,9 +3051,13 @@ int runBench(HINSTANCE hInst, int seconds) {
         };
         double t0 = nowMs();
         app.pollPointer(p, t0);
-        if (frames == 60) {
+        const int cycle = gemini ? frames % 1200 : frames;
+        if (gemini && app.ctrl && cycle == 360) app.ctrl->scroll(0,120,t0);
+        if (gemini && cycle == 640) app.switchYarnToTextSelect();
+        if (gemini && cycle == 700) app.cancelYarnImmediately();
+        if (cycle == 60) {
             app.beginYarn((p.x - app.monRect.left) / app.dpiScale, (p.y - app.monRect.top) / app.dpiScale);
-        } else if (frames == 180) {
+        } else if (cycle == 180) {
             app.releaseYarn(t0);
         }
         app.renderFrame(t0);
@@ -2542,6 +3111,11 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, LPWSTR, int) {
         freeArgs();
         return runGuard(pid);
     }
+    if (argc >= 2 && wcscmp(argv[1], L"--verify-v11") == 0) {
+        std::wstring rep = (argc >= 3) ? argv[2] : L"";
+        freeArgs();
+        return runVerifyV11Cli(rep);
+    }
     if (argc >= 2 && wcscmp(argv[1], L"--self-test") == 0) {
         freeArgs();
         return runSelfTest(hInst);
@@ -2555,6 +3129,20 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, LPWSTR, int) {
         std::wstring outPath = argv[2];
         freeArgs();
         return runRenderCursors(outPath);
+    }
+    if (argc == 3 && wcscmp(argv[1], L"--export-rig") == 0) {
+        std::wstring out = argv[2];
+        freeArgs();
+        cat::SpriteSkin skin;
+        if (!skin.loadFromExeDir(getExeDir()) || !CreateDirectoryW(out.c_str(), nullptr)) return 4;
+        return skin.exportRig([&](const wchar_t* name, const uint32_t* data, int w, int h) {
+            return savePremulBgraAsPng(out + L"\\" + name,data,w,h,false);
+        }) ? 0 : 5;
+    }
+    if (argc == 3 && wcscmp(argv[1], L"--bench-gemini") == 0) {
+        int sec = std::clamp(_wtoi(argv[2]),1,7200);
+        freeArgs();
+        return runBench(hInst,sec,true);
     }
     if (argc >= 2 && wcscmp(argv[1], L"--bench") == 0) {
         int sec = (argc >= 3) ? std::max(1, _wtoi(argv[2])) : 4;
