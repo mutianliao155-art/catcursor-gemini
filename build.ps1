@@ -32,7 +32,8 @@ $logPath = Join-Path $buildDir 'build.log'
 $errPath = Join-Path $buildDir 'build.err.log'
 
 $zigArgs = @(
-    'c++', '-O2', '-g', '-std=c++17', '-Wl,--subsystem,windows', '-municode',
+    'c++', '-target', 'x86_64-windows-gnu', '-mcpu=x86_64',
+    '-O2', '-g', '-std=c++17', '-Wl,--subsystem,windows', '-municode',
     '-DUNICODE', '-D_UNICODE',
     'src\main.cpp',
     '-luser32', '-lgdi32', '-lshell32', '-lpsapi', '-ladvapi32', '-lole32', '-lwindowscodecs',

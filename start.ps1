@@ -16,14 +16,27 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $root = $PSScriptRoot
-$exe = Join-Path $root 'build\catcursor.exe'
+$rootExe = Join-Path $root 'catcursor.exe'
+$buildExe = Join-Path $root 'build\catcursor.exe'
+$buildScript = Join-Path $root 'build.ps1'
 
-if ($Build -or -not (Test-Path -LiteralPath $exe)) {
-    & (Join-Path $root 'build.ps1')
+if (-not $Build -and (Test-Path -LiteralPath $rootExe -PathType Leaf)) {
+    $exe = $rootExe
+} else {
+    $exe = $buildExe
+}
+
+if ($Build -or -not (Test-Path -LiteralPath $exe -PathType Leaf)) {
+    if (-not (Test-Path -LiteralPath $buildScript -PathType Leaf)) {
+        Write-Error "catcursor.exe not found and build.ps1 is not present in $root."
+        exit 1
+    }
+    & $buildScript
     if ($LASTEXITCODE -ne 0) {
         Write-Error "Build failed with exit code $LASTEXITCODE."
         exit $LASTEXITCODE
     }
+    $exe = $buildExe
 }
 
 if ($Restore) {
